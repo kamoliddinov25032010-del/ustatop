@@ -6,8 +6,8 @@ const crypto = require('crypto');
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
-const ADMIN_ID = process.env.ADMIN_ID || 7695822564; // .env dan olinadi
-const WEBSITE_URL = 'https://ustatop-live.surge.sh'; // Yangi havola
+const ADMIN_ID = process.env.ADMIN_ID || 7695822564;
+const WEBSITE_URL = 'https://ustatop-live.surge.sh';
 
 const userStates = {};
 
@@ -24,8 +24,8 @@ const getRoleName = (role) => {
   return roles[role] || role;
 };
 
-// ✅ YANGI: Zamonaviy Inline Menyu (Pastdagi tugmalar o'rniga xabar ichida chiqadi)
-const getInlineMenu = (role) => {
+// ✅ TUZATILDI: Endi tugma orqali saytga o'tganda token URL bilan birga ketadi!
+const getInlineMenu = (role, token = null) => {
   const menu = [
     [
       { text: '👤 Profilim', callback_data: 'menu_profile' },
@@ -48,13 +48,14 @@ const getInlineMenu = (role) => {
     menu.push([{ text: '🛠 Admin Panel', callback_data: 'menu_admin' }]);
   }
 
-  // ✅ ENG MUHIM TUGMA: Mini App (Saytni ochish)
-  menu.push([{ text: '🚀 Saytga kirish (Mini App)', web_app: { url: WEBSITE_URL } }]);
+  // ✅ ENG MUHIM O'ZGARISH: Agar token bo'lsa, uni URL ga qo'shamiz
+  const finalUrl = token ? `${WEBSITE_URL}?token=${token}` : WEBSITE_URL;
+  menu.push([{ text: '🚀 Saytga kirish (Mini App)', web_app: { url: finalUrl } }]);
 
   return Markup.inlineKeyboard(menu);
 };
 
-// ✅ XAVFSIZLIK: BAN TEKSHIRUVI (Har qanday xabardan oldin ishlaydi)
+// ✅ XAVFSIZLIK: BAN TEKSHIRUVI
 bot.use(async (ctx, next) => {
   if (ctx.from && ctx.from.id) {
     const user = await getUser(ctx.from.id);
@@ -76,27 +77,44 @@ bot.start(async (ctx) => {
       const { data: req, error } = await supabase.from('auth_requests').select('*').eq('code', payload).maybeSingle();
       if (error || !req) return ctx.reply("❌ Kod topilmadi yoki eskirgan.");
 
+      // Yangi token yaratamiz
       const token = crypto.randomBytes(16).toString('hex');
       const last9 = req.phone.replace(/\D/g, '').slice(-9);
-      let { data: user } = await supabase.from('users').select('*').ilike('phone', `%${last9}%`).maybeSingle();
+      
+      // ✅ TUZATILDI: maybeSingle() o'rniga xavfsizroq qidiruv
+      let { data: existingUsers } = await supabase.from('users').select('*').ilike('phone', `%${last9}%`).limit(1);
+      let user = existingUsers && existingUsers.length > 0 ? existingUsers[0] : null;
 
       if (!user) {
+        // Yangi foydalanuvchi yaratish
         const { data: newUser, error: cErr } = await supabase.from('users').insert([{
-          telegram_id: ctx.from.id, name: ctx.from.first_name, phone: req.phone, role: 'customer', auth_token: token
+          telegram_id: ctx.from.id, 
+          name: ctx.from.first_name, 
+          phone: req.phone, 
+          role: 'customer', 
+          auth_token: token,
+          verification_status: 'approved' // Mijozlar avtomatik tasdiqlangan
         }]).select().single();
-        if (cErr) return ctx.reply("❌ User yaratishda xato.");
+        
+        if (cErr) {
+          console.error("User yaratishda xato:", cErr);
+          return ctx.reply("❌ User yaratishda xato yuz berdi.");
+        }
         user = newUser;
       } else {
+        // Mavjud foydalanuvchini yangilash
         await supabase.from('users').update({ auth_token: token, telegram_id: ctx.from.id }).eq('id', user.id);
       }
 
+      // Kodni tasdiqlangan deb belgilash
       await supabase.from('auth_requests').update({ status: 'approved', auth_token: token }).eq('id', req.id);
 
       return ctx.reply(
         `✅ <b>Muvaffaqiyatli tasdiqlandi!</b>\n\nSaytga o'tish uchun pastdagi <b>"🚀 Saytga kirish"</b> tugmasini bosing.`,
-        { parse_mode: 'HTML', ...getInlineMenu(user.role) }
+        { parse_mode: 'HTML', ...getInlineMenu(user.role, token) } // ✅ Tokenni menyuga uzatamiz
       );
     } catch (err) {
+      console.error(err);
       return ctx.reply("⚠️ Server xatosi. Keyinroq urinib ko'ring.");
     }
   }
@@ -123,7 +141,9 @@ bot.on('contact', async (ctx) => {
     const initialPin = Math.floor(100000 + Math.random() * 900000).toString();
     const initialToken = crypto.randomBytes(16).toString('hex');
     
-    await supabase.from('users').insert([{ telegram_id: telegramId, name, phone, role: 'customer', auth_pin: initialPin, auth_token: initialToken }]);
+    await supabase.from('users').insert([{ 
+      telegram_id: telegramId, name, phone, role: 'customer', auth_pin: initialPin, auth_token: initialToken, verification_status: 'approved' 
+    }]);
     
     ctx.reply(`Rahmat! Tizimga qo'shildingiz. 🙋‍♂️\n\n🔐 <b>Parolingiz:</b> <code>${initialPin}</code>`, { parse_mode: 'HTML' });
     ctx.reply(`Yo'nalishni tanlang:`, Markup.inlineKeyboard([
@@ -138,7 +158,7 @@ bot.on('contact', async (ctx) => {
 });
 
 // ==========================================
-// 3. INLINE MENYU ISHLOVLARI (Callbacks)
+// 3. INLINE MENYU ISHLOVLARI
 // ==========================================
 bot.action('menu_profile', async (ctx) => {
   const user = await getUser(ctx.from.id);
