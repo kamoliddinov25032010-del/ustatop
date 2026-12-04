@@ -5,6 +5,8 @@ const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
 
 const bot = new Telegraf(process.env.BOT_TOKEN);
+
+// ⚠️ DIQQAT: SUPABASE_KEY da service_role kaliti turishi SHART!
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 const ADMIN_ID = process.env.ADMIN_ID || 7695822564;
 const WEBSITE_URL = 'https://ustatop-live.surge.sh';
@@ -24,7 +26,7 @@ const getRoleName = (role) => {
   return roles[role] || role;
 };
 
-// ✅ TUZATILDI: Endi tugma orqali saytga o'tganda token URL bilan birga ketadi!
+// ✅ ASOSIY MENYU (Token va saytga kirish tugmasi bilan)
 const getInlineMenu = (role, token = null) => {
   const menu = [
     [
@@ -48,7 +50,7 @@ const getInlineMenu = (role, token = null) => {
     menu.push([{ text: '🛠 Admin Panel', callback_data: 'menu_admin' }]);
   }
 
-  // ✅ ENG MUHIM O'ZGARISH: Agar token bo'lsa, uni URL ga qo'shamiz
+  // Saytga kirish havolasi (Agar token berilgan bo'lsa, URL ga qo'shamiz)
   const finalUrl = token ? `${WEBSITE_URL}?token=${token}` : WEBSITE_URL;
   menu.push([{ text: '🚀 Saytga kirish (Mini App)', web_app: { url: finalUrl } }]);
 
@@ -67,58 +69,61 @@ bot.use(async (ctx, next) => {
 });
 
 // ==========================================
-// 1. /start (Saytdan kelgan kod bilan)
+// 1. /start (Saytdan kelgan kod bilan xavfsiz kirish)
 // ==========================================
 bot.start(async (ctx) => {
-  const payload = ctx.startPayload;
+  const payload = ctx.startPayload; // Saytdan kelgan kod (masalan: ?start=123456)
 
   if (payload) {
     try {
+      // 1. Kodni bazadan qidiramiz
       const { data: req, error } = await supabase.from('auth_requests').select('*').eq('code', payload).maybeSingle();
       if (error || !req) return ctx.reply("❌ Kod topilmadi yoki eskirgan.");
 
-      // Yangi token yaratamiz
+      // 2. Yangi xavfsiz token yaratamiz
       const token = crypto.randomBytes(16).toString('hex');
       const last9 = req.phone.replace(/\D/g, '').slice(-9);
       
-      // ✅ TUZATILDI: maybeSingle() o'rniga xavfsizroq qidiruv
+      // 3. Foydalanuvchini telefon raqami orqali qidiramiz
       let { data: existingUsers } = await supabase.from('users').select('*').ilike('phone', `%${last9}%`).limit(1);
       let user = existingUsers && existingUsers.length > 0 ? existingUsers[0] : null;
 
       if (!user) {
-        // Yangi foydalanuvchi yaratish
+        // Agar yangi foydalanuvchi bo'lsa, yaratamiz
         const { data: newUser, error: cErr } = await supabase.from('users').insert([{
           telegram_id: ctx.from.id, 
           name: ctx.from.first_name, 
           phone: req.phone, 
           role: 'customer', 
           auth_token: token,
-          verification_status: 'approved' // Mijozlar avtomatik tasdiqlangan
+          verification_status: 'approved' // Mijozlar avtomatik tasdiqlanadi
         }]).select().single();
         
         if (cErr) {
           console.error("User yaratishda xato:", cErr);
-          return ctx.reply("❌ User yaratishda xato yuz berdi.");
+          return ctx.reply("❌ Foydalanuvchi yaratishda xatolik yuz berdi.");
         }
         user = newUser;
       } else {
-        // Mavjud foydalanuvchini yangilash
+        // Mavjud foydalanuvchining tokenini va Telegram ID sini yangilaymiz
         await supabase.from('users').update({ auth_token: token, telegram_id: ctx.from.id }).eq('id', user.id);
       }
 
-      // Kodni tasdiqlangan deb belgilash
+      // 4. Kod so'rovini "tasdiqlandi" deb belgilaymiz (Sayt shuni kutayotgan edi)
       await supabase.from('auth_requests').update({ status: 'approved', auth_token: token }).eq('id', req.id);
 
+      // 5. Muvaffaqiyatli xabar va menyu
       return ctx.reply(
-        `✅ <b>Muvaffaqiyatli tasdiqlandi!</b>\n\nSaytga o'tish uchun pastdagi <b>"🚀 Saytga kirish"</b> tugmasini bosing.`,
-        { parse_mode: 'HTML', ...getInlineMenu(user.role, token) } // ✅ Tokenni menyuga uzatamiz
+        `✅ <b>Muvaffaqiyatli tasdiqlandi!</b>\n\nEndi saytga qaytib, <b>"Tekshirish"</b> tugmasini bosing yoki pastdagi <b>"🚀 Saytga kirish"</b> tugmasini bosing. Sayt sizni avtomatik taniydi.`,
+        { parse_mode: 'HTML', ...getInlineMenu(user.role, token) }
       );
     } catch (err) {
-      console.error(err);
-      return ctx.reply("⚠️ Server xatosi. Keyinroq urinib ko'ring.");
+      console.error("Auth xatosi:", err);
+      return ctx.reply("⚠️ Serverda xatolik yuz berdi. Keyinroq urinib ko'ring.");
     }
   }
 
+  // Agar kod bilan kelmagan bo'lsa, oddiy start
   const user = await getUser(ctx.from.id);
   if (user && user.phone) {
     return ctx.reply(`Assalomu alaykum, <b>${user.name}</b>! 👋\nRolingiz: ${getRoleName(user.role)}`, { parse_mode: 'HTML', ...getInlineMenu(user.role) });
@@ -129,7 +134,7 @@ bot.start(async (ctx) => {
 });
 
 // ==========================================
-// 2. Telefon raqam
+// 2. Telefon raqamni qabul qilish
 // ==========================================
 bot.on('contact', async (ctx) => {
   const phone = ctx.message.contact.phone_number;
@@ -158,7 +163,7 @@ bot.on('contact', async (ctx) => {
 });
 
 // ==========================================
-// 3. INLINE MENYU ISHLOVLARI
+// 3. INLINE MENYU ISHLOVLARI (Callbacks)
 // ==========================================
 bot.action('menu_profile', async (ctx) => {
   const user = await getUser(ctx.from.id);
@@ -170,7 +175,7 @@ bot.action('menu_profile', async (ctx) => {
 
 bot.action('menu_pin', async (ctx) => {
   const user = await getUser(ctx.from.id);
-  ctx.reply(`🔐 <b>Sizning doimiy kirish parolingiz:</b> <code>${user.auth_pin}</code>\n\n<i>Uni hech kimga bermang!</i>`, { parse_mode: 'HTML' });
+  ctx.reply(`🔐 <b>Sizning doimiy kirish parolingiz:</b> <code>${user.auth_pin || 'Mavjud emas'}</code>\n\n<i>Uni hech kimga bermang!</i>`, { parse_mode: 'HTML' });
   ctx.answerCbQuery();
 });
 
@@ -226,7 +231,7 @@ bot.action(/confirm_role_(.+)/, async (ctx) => {
 bot.action('cancel_role', (ctx) => ctx.editMessageText(`❌ Bekor qilindi.`));
 
 // ==========================================
-// 5. KYC JARAYONI (Pasport yuklash)
+// 5. KYC JARAYONI (Pasport, Selfie, Guvohnoma yuklash)
 // ==========================================
 bot.hears('🛡️ Pasport yuklash (KYC)', async (ctx) => {
   const user = await getUser(ctx.from.id);
@@ -283,12 +288,13 @@ bot.on('photo', async (ctx) => {
       ctx.reply(`✅ Barcha hujjatlar qabul qilindi! Admin tekshiruviga yuborildi.`);
     }
   } catch (err) {
+    console.error("Rasm yuklashda xato:", err);
     ctx.reply('❌ Xatolik yuz berdi. Qayta yuboring.');
   }
 });
 
 // ==========================================
-// REALTIME LISTENER (Bildirishnomalar)
+// 6. REALTIME LISTENER (Saytdan kelgan bildirishnomalar)
 // ==========================================
 supabase.channel('custom-all-channel')
   .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, async (payload) => {
@@ -298,12 +304,14 @@ supabase.channel('custom-all-channel')
       try {
         let icon = notif.type === 'order' ? '📋' : notif.type === 'message' ? '💬' : '🔔';
         await bot.telegram.sendMessage(user.telegram_id, `${icon} <b>${notif.title}</b>\n\n${notif.message}`, { parse_mode: 'HTML' });
-      } catch (err) {}
+      } catch (err) {
+        // Agar foydalanuvchi botni bloklagan bo'lsa, xatoni e'tiborsiz qoldiramiz
+      }
     }
   }).subscribe();
 
 // ==========================================
-// ISHGA TUSHIRISH
+// 7. ISHGA TUSHIRISH
 // ==========================================
 bot.launch().then(() => console.log('🤖 Bot xavfsiz va professional rejimda ishga tushdi!'));
 process.once('SIGINT', () => bot.stop('SIGINT'));
