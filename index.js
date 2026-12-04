@@ -8,8 +8,6 @@ const bot = new Telegraf(process.env.BOT_TOKEN);
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
 const WEBSITE_URL = 'https://ustatop-live.surge.sh';
 
-const userStates = {};
-
 async function getUser(telegramId) {
   const { data } = await supabase.from('users').select('*').eq('telegram_id', telegramId).maybeSingle();
   return data;
@@ -29,7 +27,7 @@ const getInlineMenu = (role, token = null) => {
 };
 
 bot.start(async (ctx) => {
-  const payload = ctx.startPayload; // Saytdan kelgan 6 xonali kod
+  const payload = ctx.startPayload; // Saytdan kelgan kod
 
   if (payload) {
     try {
@@ -63,7 +61,6 @@ bot.start(async (ctx) => {
         await supabase.from('users').update({ auth_token: token, telegram_id: ctx.from.id }).eq('id', user.id);
       }
 
-      // Bazadagi so'rovni APPROVED qilamiz va tokenni yozamiz
       await supabase.from('auth_requests').update({ 
         status: 'approved', 
         auth_token: token 
